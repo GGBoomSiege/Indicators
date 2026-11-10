@@ -1,5 +1,10 @@
 //@version=6
-indicator(title="Victorinox by Illupute v2 + FIBs", overlay=true, max_lines_count=500, max_labels_count=500)
+// Performance-optimized edition:
+// - Avoids copying the complete ZigZag array on every bar.
+// - Stops custom pivot scans as soon as a candidate is invalidated.
+// - Creates transient FIB TimeZone / Pivot drawing objects only on the last chart bar.
+// Original calculations, inputs, level definitions and alert checks are retained.
+indicator(title="Victorinox by Illupute v2 + FIBs [Optimized]", overlay=true, max_lines_count=500, max_labels_count=500)
 
 // ==================================================================================
 // 一、基础设置（原指标2）
@@ -153,7 +158,13 @@ var ZigZag_Direction = 0
 ZigZag_Direction := not na(ZigZag_Period_High) and na(ZigZag_Period_Low) ? 1 : not na(ZigZag_Period_Low) and na(ZigZag_Period_High) ? -1 : ZigZag_Direction
 var ZigZag_Max_Array_Size = 10
 var ZigZag_Array = array.new_float(0)
-ZigZag_Array_Old = array.copy(ZigZag_Array)
+
+// 仅保存绘制上一段 ZigZag 所需的前四个值，避免每根 K 线复制整个数组。
+int zzOldSize = array.size(ZigZag_Array)
+float zzOld0 = zzOldSize >= 1 ? array.get(ZigZag_Array, 0) : na
+float zzOld1 = zzOldSize >= 2 ? array.get(ZigZag_Array, 1) : na
+float zzOld2 = zzOldSize >= 3 ? array.get(ZigZag_Array, 2) : na
+float zzOld3 = zzOldSize >= 4 ? array.get(ZigZag_Array, 3) : na
 
 ZigZag_Add(value, bindex) =>
     array.unshift(ZigZag_Array, bindex)
@@ -178,10 +189,10 @@ if not na(ZigZag_Period_High) or not na(ZigZag_Period_Low)
     else
         ZigZag_Update(ZigZag_Direction == 1 ? ZigZag_Period_High : ZigZag_Period_Low, bar_index)
 
-if ZigZag_Main_Active and array.size(ZigZag_Array) >= 4 and array.size(ZigZag_Array_Old) >= 4
+if ZigZag_Main_Active and array.size(ZigZag_Array) >= 4 and zzOldSize >= 4
     var line ZigZag_Line = na
-    if array.get(ZigZag_Array, 0) != array.get(ZigZag_Array_Old, 0) or array.get(ZigZag_Array, 1) != array.get(ZigZag_Array_Old, 1)
-        if array.get(ZigZag_Array, 2) == array.get(ZigZag_Array_Old, 2) and array.get(ZigZag_Array, 3) == math.round(array.get(ZigZag_Array_Old, 3))
+    if array.get(ZigZag_Array, 0) != zzOld0 or array.get(ZigZag_Array, 1) != zzOld1
+        if array.get(ZigZag_Array, 2) == zzOld2 and array.get(ZigZag_Array, 3) == math.round(zzOld3)
             line.delete(ZigZag_Line)
         ZigZag_Line := line.new(x1=math.round(array.get(ZigZag_Array, 1)), y1=array.get(ZigZag_Array, 0), x2=math.round(array.get(ZigZag_Array, 3)), y2=array.get(ZigZag_Array, 2), color=ZigZag_Direction == 1 ? ZigZag_U_Color : ZigZag_L_Color, width=2)
 
@@ -320,10 +331,10 @@ pivots(src, length, isHigh) =>
     for i = 0 to l2 by 1
         if isHigh and src[i] > c
             ok := false
-            ok
-        if not isHigh and src[i] < c
+            break
+        else if not isHigh and src[i] < c
             ok := false
-            ok
+            break
     if ok
         [bar_index[length], c]
     else
@@ -492,19 +503,19 @@ if bool(ta.change(time)) and array.size(lb) > 0
         label.delete(array.shift(lb))
 
 f_drawLineTZ(_x1, _y1, _x2, _y2, _xloc, _extend, _c, _s, _w) =>
-    if _x1 - bar_index < 500
+    if barstate.islast and _x1 - bar_index < 500
         array.push(ln, line.new(_x1, _y1, _x2, _y2, _xloc, _extend, _c, _s, _w))
 
 f_drawLabelTZ(_x, _y, _text, _xloc, _yloc, _color, _style, _textcolor, _size, _textalign, _tooltip) =>
-    if _x - bar_index < 500
+    if barstate.islast and _x - bar_index < 500
         array.push(lb, label.new(_x, _y, _text, _xloc, _yloc, _color, _style, _textcolor, _size, _textalign, _tooltip))
 
 f_drawLinePVT(_x1, _y1, _x2, _y2, _xloc, _extend, _c, _s, _w) =>
-    if _y1 > 0
+    if barstate.islast and _y1 > 0
         array.push(ln, line.new(_x1, _y1, _x2, _y2, _xloc, _extend, _c, _s, _w))
 
 f_drawLabelPVT(_x, _y, _text, _xloc, _yloc, _color, _style, _textcolor, _size, _textalign, _tooltip) =>
-    if _y > 0
+    if barstate.islast and _y > 0
         array.push(lb, label.new(_x, _y, i_extend or i_levelsPvtP == "Last Bar" ? _text + "\n\n" : _text, _xloc, _yloc, _color, _style, _textcolor, _size, _textalign, _tooltip))
 
 if FIB_Active and i_fibTime
@@ -782,4 +793,5 @@ barcolor(FIB_Active and i_vwcb and bool(nzVolume) ? vwcbCol : na, title="Volume 
 // Logo
 // ==================================================================================
 var table logo = table.new(position.bottom_right, 1, 1)
-table.cell(logo, 0, 0, "☼☾  ", text_size=size.normal, text_color=color.teal)
+if barstate.islast
+    table.cell(logo, 0, 0, "☼☾  ", text_size=size.normal, text_color=color.teal)
