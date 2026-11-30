@@ -1,23 +1,30 @@
-
 # ==========================================================
-# FIB_SWING V4.1 - Multi-Swing Fibonacci
+# FIB_SWING V4.2 - Multi-Swing Fibonacci
 # 富途牛牛 Python
 #
-# V4.1 功能：
-# 1. 保留 V3 原有 ATR + Deviation 摆动点识别
+# V4.2 第一轮性能优化
+#
+# 保留：
+# 1. V4.1 原有 ATR + Deviation 摆动点识别
 # 2. 高低点交替确认
 # 3. 自动识别最近三个有效波段
 # 4. 每组独立计算 Fibonacci 回撤与扩展
 # 5. 历史 Fibonacci 水平线保留
 # 6. 每组水平线从波段起点延伸至最新K线
 # 7. 最多显示三组，共33条 Fibonacci 水平线
+# 8. 保留全部 output_parameter 输出
+#
+# 优化：
+# 1. Fibonacci水平线改为一次条件判断构建
+# 2. 删除33组冗余显示控制序列
+# 3. 摆动点价格序列改用原始高低价构建
+# 4. 保留原始ZigZag识别算法
 # ==========================================================
 
-indicator('FIB_SWING', 'FIBs 自动斐波那契 V4.1', True)
+indicator("FIB_SWING", "FIBs 自动斐波那契 V4.2", True)
 
 from fta import smma
 from ftool import iff, bars_count
-
 
 # ==========================================================
 # 一、用户参数
@@ -28,10 +35,6 @@ deviation = input_parameter("Deviation", 3)
 depth = input_parameter("Depth", 11)
 
 radius = max(1, int(depth / 2))
-
-# ------------------------------
-# Fibonacci 分组显示开关
-# ------------------------------
 
 show_g1 = input_parameter("显示G1（最新波段）", True)
 show_g2 = input_parameter("显示G2（第二波段）", True)
@@ -61,30 +64,22 @@ tr1 = h - l
 tr2 = abs(h - prev_close)
 tr3 = abs(l - prev_close)
 
-tr = iff(
-    tr1 >= tr2,
-    iff(tr1 >= tr3, tr1, tr3),
-    iff(tr2 >= tr3, tr2, tr3)
-)
+tr = iff(tr1 >= tr2, iff(tr1 >= tr3, tr1, tr3), iff(tr2 >= tr3, tr2, tr3))
 
 atr = smma(tr, atr_length, 1)
 
-
 # ==========================================================
-# 四、转换为Python列表
+# 四、转换必要的行情数据
+# V4.4：减少不必要的全量数据转换
 # ==========================================================
 
 high_values = []
 low_values = []
-close_values = []
-atr_values = []
 
 for i in range(n):
 
     high_values.append(float(h[i]))
     low_values.append(float(l[i]))
-    close_values.append(float(c[i]))
-    atr_values.append(float(atr[i]))
 
 
 # ==========================================================
@@ -100,8 +95,79 @@ last_index = -1
 
 
 # ==========================================================
-# 六、摆动点识别（保持V3逻辑）
+# V4.3 第二轮优化：滑动窗口极值算法
 # ==========================================================
+
+
+def sliding_extreme(values, window, find_max):
+
+    length = len(values)
+
+    result = [float("nan")] * length
+
+    queue = [0] * length
+
+    head = 0
+    tail = 0
+
+    for i in range(length):
+
+        current_value = values[i]
+
+        # 移除已经离开窗口的索引
+        while head < tail and queue[head] <= i - window:
+            head += 1
+
+        # 维护单调队列
+        if find_max:
+
+            while head < tail and values[queue[tail - 1]] <= current_value:
+                tail -= 1
+
+        else:
+
+            while head < tail and values[queue[tail - 1]] >= current_value:
+                tail -= 1
+
+        queue[tail] = i
+        tail += 1
+
+        # 窗口形成后，记录当前窗口极值
+        if i >= window - 1:
+
+            result[i] = values[queue[head]]
+
+    return result
+
+
+# ==========================================================
+# 预计算左右窗口极值
+# ==========================================================
+
+# 左侧窗口：正向扫描
+left_high_values = sliding_extreme(high_values, radius, True)
+
+left_low_values = sliding_extreme(low_values, radius, False)
+
+# 右侧窗口：反向扫描
+reversed_high_values = high_values[::-1]
+reversed_low_values = low_values[::-1]
+
+right_high_reversed = sliding_extreme(reversed_high_values, radius, True)
+
+right_low_reversed = sliding_extreme(reversed_low_values, radius, False)
+
+
+# ==========================================================
+# 六、摆动点识别（V4.3滑动窗口优化版）
+# ==========================================================
+
+high_pivot = [0.0] * n
+low_pivot = [0.0] * n
+
+last_type = 0
+last_price = 0.0
+last_index = -1
 
 for i in range(radius, n - radius):
 
@@ -110,25 +176,20 @@ for i in range(radius, n - radius):
     current_high = high_values[i]
     current_low = low_values[i]
 
-    left_high = max(
-        high_values[i-radius:i]
-    )
+    # 左侧窗口极值
+    left_high = left_high_values[i - 1]
+    left_low = left_low_values[i - 1]
 
-    right_high = max(
-        high_values[i+1:i+radius+1]
-    )
+    # 右侧窗口极值
+    reverse_index = n - i - 2
 
-    left_low = min(
-        low_values[i-radius:i]
-    )
+    right_high = right_high_reversed[reverse_index]
+    right_low = right_low_reversed[reverse_index]
 
-    right_low = min(
-        low_values[i+1:i+radius+1]
-    )
+    # 保持原有边界条件，不改变等值判断
+    is_high = current_high >= left_high and current_high > right_high
 
-    is_high = ( current_high >= left_high and current_high > right_high )
-
-    is_low = ( current_low <= left_low and current_low < right_low )
+    is_low = current_low <= left_low and current_low < right_low
 
     if is_high and is_low:
         continue
@@ -143,15 +204,13 @@ for i in range(radius, n - radius):
         candidate_type = -1
         candidate_price = current_low
 
-    # ATR反转阈值
-    current_close = close_values[confirm_index]
-    current_atr = atr_values[confirm_index]
+    # 按需读取确认K线数据
+    current_close = float(c[confirm_index])
+    current_atr = float(atr[confirm_index])
 
     if current_close > 0 and current_atr == current_atr:
 
-        threshold = (
-            current_atr / current_close * 100 * deviation
-        )
+        threshold = current_atr / current_close * 100 * deviation
 
     else:
         threshold = 0.0
@@ -205,7 +264,7 @@ for i in range(radius, n - radius):
     # 反方向：检查价格变化幅度
     if last_price > 0:
 
-        swing_change = ( abs(candidate_price - last_price) / last_price * 100 )
+        swing_change = abs(candidate_price - last_price) / last_price * 100
 
     else:
         swing_change = 0.0
@@ -223,7 +282,6 @@ for i in range(radius, n - radius):
     last_price = candidate_price
     last_index = i
 
-
 # ==========================================================
 # 七、提取全部有效摆动点
 # ==========================================================
@@ -234,38 +292,23 @@ for i in range(n):
 
     if high_pivot[i] > 0:
 
-        pivot_points.append(
-            (i, high_pivot[i], 1)
-        )
+        pivot_points.append((i, high_pivot[i], 1))
 
     elif low_pivot[i] > 0:
 
-        pivot_points.append(
-            (i, low_pivot[i], -1)
-        )
+        pivot_points.append((i, low_pivot[i], -1))
 
 
 # ==========================================================
 # 八、提取最近三组有效波段
 # ==========================================================
 
-# offset:
-# 0 = 最新波段
-# 1 = 上一组波段
-# 2 = 上上组波段
 
 def get_swing_group(offset):
 
     if len(pivot_points) < offset + 2:
 
-        return (
-            False,
-            0,
-            0.0,
-            0.0,
-            0,
-            [0.0] * 11
-        )
+        return (False, 0, 0.0, 0.0, 0, [0.0] * 11)
 
     point_a = pivot_points[-(offset + 2)]
     point_b = pivot_points[-(offset + 1)]
@@ -285,41 +328,27 @@ def get_swing_group(offset):
 
     swing_range = abs(fib_b - fib_a)
 
-    valid = ( swing_range > 0 and start_index < n )
+    valid = swing_range > 0 and start_index < n
 
     if not valid:
 
-        return (
-            False,
-            start_index,
-            fib_a,
-            fib_b,
-            direction,
-            [0.0] * 11
-        )
+        return (False, start_index, fib_a, fib_b, direction, [0.0] * 11)
 
     # Fibonacci回撤
     fib_0 = fib_b
 
     fib_236 = fib_b + (fib_a - fib_b) * 0.236
-
     fib_382 = fib_b + (fib_a - fib_b) * 0.382
-
     fib_500 = fib_b + (fib_a - fib_b) * 0.500
-
     fib_618 = fib_b + (fib_a - fib_b) * 0.618
-
     fib_786 = fib_b + (fib_a - fib_b) * 0.786
 
     fib_1000 = fib_a
 
     # Fibonacci扩展
     fib_1272 = fib_a + (fib_b - fib_a) * 1.272
-
     fib_1618 = fib_a + (fib_b - fib_a) * 1.618
-
     fib_2000 = fib_a + (fib_b - fib_a) * 2.000
-
     fib_2618 = fib_a + (fib_b - fib_a) * 2.618
 
     levels = [
@@ -333,17 +362,10 @@ def get_swing_group(offset):
         fib_1272,
         fib_1618,
         fib_2000,
-        fib_2618
+        fib_2618,
     ]
 
-    return (
-        True,
-        start_index,
-        fib_a,
-        fib_b,
-        direction,
-        levels
-    )
+    return (True, start_index, fib_a, fib_b, direction, levels)
 
 
 # ==========================================================
@@ -359,24 +381,16 @@ g3_valid, g3_start, g3_a, g3_b, g3_dir, g3_levels = get_swing_group(2)
 
 # ==========================================================
 # 十、Fibonacci水平线Sequence构建
+# 第一轮优化：删除逐K线循环
 # ==========================================================
+
 
 def build_fib_line(level, start_index, valid):
 
     if not valid:
-        return c * float('nan')
+        return c * float("nan")
 
-    result = c * float('nan')
-
-    for i in range(start_index, n):
-
-        result = iff(
-            bar_index == i,
-            level,
-            result
-        )
-
-    return result
+    return iff(bar_index >= start_index, c * 0 + float(level), c * float("nan"))
 
 
 # ==========================================================
@@ -434,157 +448,150 @@ G3_FIB_2618 = build_fib_line(g3_levels[10], g3_start, g3_valid)
 
 
 # ==========================================================
-# 十四、摆动点Sequence
+# 十四、摆动点Sequence构建
+# 第一轮优化：不再逐点构建价格序列
 # ==========================================================
 
-high_result = c * float('nan')
-low_result = c * float('nan')
+high_condition = bar_index == -999999
+low_condition = bar_index == -999999
 
 for i in range(n):
 
     if high_pivot[i] > 0:
 
-        high_result = iff(
-            bar_index == i,
-            high_pivot[i],
-            high_result
-        )
+        high_condition = high_condition | (bar_index == i)
 
     if low_pivot[i] > 0:
 
-        low_result = iff(
-            bar_index == i,
-            low_pivot[i],
-            low_result
-        )
-        
-# ==========================================================
-# 十四.5、显示控制
-# ==========================================================
+        low_condition = low_condition | (bar_index == i)
 
-# 构造布尔 Sequence
-show_g1_seq = (c * 0) == (c * 0) if show_g1 else (c * 0) != (c * 0)
-show_g2_seq = (c * 0) == (c * 0) if show_g2 else (c * 0) != (c * 0)
-show_g3_seq = (c * 0) == (c * 0) if show_g3 else (c * 0) != (c * 0)
 
-# 或者更简洁的写法（如果上面不行再试这个）：
-# show_g1_seq = c == c if show_g1 else c != c
+high_result = iff(high_condition, h, c * float("nan"))
 
-# G1 显示控制
-G1_FIB_0_SHOW    = iff(show_g1_seq, G1_FIB_0,    c * float('nan'))
-G1_FIB_236_SHOW  = iff(show_g1_seq, G1_FIB_236,  c * float('nan'))
-G1_FIB_382_SHOW  = iff(show_g1_seq, G1_FIB_382,  c * float('nan'))
-G1_FIB_500_SHOW  = iff(show_g1_seq, G1_FIB_500,  c * float('nan'))
-G1_FIB_618_SHOW  = iff(show_g1_seq, G1_FIB_618,  c * float('nan'))
-G1_FIB_786_SHOW  = iff(show_g1_seq, G1_FIB_786,  c * float('nan'))
-G1_FIB_1000_SHOW = iff(show_g1_seq, G1_FIB_1000, c * float('nan'))
-G1_FIB_1272_SHOW = iff(show_g1_seq, G1_FIB_1272, c * float('nan'))
-G1_FIB_1618_SHOW = iff(show_g1_seq, G1_FIB_1618, c * float('nan'))
-G1_FIB_2000_SHOW = iff(show_g1_seq, G1_FIB_2000, c * float('nan'))
-G1_FIB_2618_SHOW = iff(show_g1_seq, G1_FIB_2618, c * float('nan'))
-
-# G2 显示控制
-G2_FIB_0_SHOW    = iff(show_g2_seq, G2_FIB_0,    c * float('nan'))
-G2_FIB_236_SHOW  = iff(show_g2_seq, G2_FIB_236,  c * float('nan'))
-G2_FIB_382_SHOW  = iff(show_g2_seq, G2_FIB_382,  c * float('nan'))
-G2_FIB_500_SHOW  = iff(show_g2_seq, G2_FIB_500,  c * float('nan'))
-G2_FIB_618_SHOW  = iff(show_g2_seq, G2_FIB_618,  c * float('nan'))
-G2_FIB_786_SHOW  = iff(show_g2_seq, G2_FIB_786,  c * float('nan'))
-G2_FIB_1000_SHOW = iff(show_g2_seq, G2_FIB_1000, c * float('nan'))
-G2_FIB_1272_SHOW = iff(show_g2_seq, G2_FIB_1272, c * float('nan'))
-G2_FIB_1618_SHOW = iff(show_g2_seq, G2_FIB_1618, c * float('nan'))
-G2_FIB_2000_SHOW = iff(show_g2_seq, G2_FIB_2000, c * float('nan'))
-G2_FIB_2618_SHOW = iff(show_g2_seq, G2_FIB_2618, c * float('nan'))
-
-# G3 显示控制
-G3_FIB_0_SHOW    = iff(show_g3_seq, G3_FIB_0,    c * float('nan'))
-G3_FIB_236_SHOW  = iff(show_g3_seq, G3_FIB_236,  c * float('nan'))
-G3_FIB_382_SHOW  = iff(show_g3_seq, G3_FIB_382,  c * float('nan'))
-G3_FIB_500_SHOW  = iff(show_g3_seq, G3_FIB_500,  c * float('nan'))
-G3_FIB_618_SHOW  = iff(show_g3_seq, G3_FIB_618,  c * float('nan'))
-G3_FIB_786_SHOW  = iff(show_g3_seq, G3_FIB_786,  c * float('nan'))
-G3_FIB_1000_SHOW = iff(show_g3_seq, G3_FIB_1000, c * float('nan'))
-G3_FIB_1272_SHOW = iff(show_g3_seq, G3_FIB_1272, c * float('nan'))
-G3_FIB_1618_SHOW = iff(show_g3_seq, G3_FIB_1618, c * float('nan'))
-G3_FIB_2000_SHOW = iff(show_g3_seq, G3_FIB_2000, c * float('nan'))
-G3_FIB_2618_SHOW = iff(show_g3_seq, G3_FIB_2618, c * float('nan'))
+low_result = iff(low_condition, l, c * float("nan"))
 
 
 # ==========================================================
-# 十五、绘制摆动点
+# 十五、显示控制
+# 第一轮优化：使用Python条件分支
 # ==========================================================
 
-plot(
-    'Swing High',
-    high_result,
-    color=Color.hex('FF1744'),
-    linewidth=2
-)
 
-plot(
-    'Swing Low',
-    low_result,
-    color=Color.hex('00C853'),
-    linewidth=2
-)
+def visible_sequence(sequence, enabled):
+
+    if enabled:
+        return sequence
+    else:
+        return c * float("nan")
 
 
-# ==========================================================
-# 十六、绘制第一组 Fibonacci（最新）
-# ==========================================================
-
-plot('G1 FIB 0', G1_FIB_0_SHOW, color=Color.hex('787b86'), linewidth=2)
-plot('G1 FIB 0.236', G1_FIB_236_SHOW, color=Color.hex('f44336'), linewidth=2)
-plot('G1 FIB 0.382', G1_FIB_382_SHOW, color=Color.hex('81c784'), linewidth=2)
-plot('G1 FIB 0.5', G1_FIB_500_SHOW, color=Color.hex('4caf50'), linewidth=2)
-plot('G1 FIB 0.618', G1_FIB_618_SHOW, color=Color.hex('009688'), linewidth=2)
-plot('G1 FIB 0.786', G1_FIB_786_SHOW, color=Color.hex('64b5f6'), linewidth=2)
-plot('G1 FIB 1.0', G1_FIB_1000_SHOW, color=Color.hex('787b86'), linewidth=2)
-
-plot('G1 EXT 1.272', G1_FIB_1272_SHOW, color=Color.hex('81c784'), linewidth=2)
-plot('G1 EXT 1.618', G1_FIB_1618_SHOW, color=Color.hex('2196f3'), linewidth=2)
-plot('G1 EXT 2.0', G1_FIB_2000_SHOW, color=Color.hex('f44336'), linewidth=2)
-plot('G1 EXT 2.618', G1_FIB_2618_SHOW, color=Color.hex('f44336'), linewidth=2)
+# G1显示控制
+G1_FIB_0_SHOW = visible_sequence(G1_FIB_0, show_g1)
+G1_FIB_236_SHOW = visible_sequence(G1_FIB_236, show_g1)
+G1_FIB_382_SHOW = visible_sequence(G1_FIB_382, show_g1)
+G1_FIB_500_SHOW = visible_sequence(G1_FIB_500, show_g1)
+G1_FIB_618_SHOW = visible_sequence(G1_FIB_618, show_g1)
+G1_FIB_786_SHOW = visible_sequence(G1_FIB_786, show_g1)
+G1_FIB_1000_SHOW = visible_sequence(G1_FIB_1000, show_g1)
+G1_FIB_1272_SHOW = visible_sequence(G1_FIB_1272, show_g1)
+G1_FIB_1618_SHOW = visible_sequence(G1_FIB_1618, show_g1)
+G1_FIB_2000_SHOW = visible_sequence(G1_FIB_2000, show_g1)
+G1_FIB_2618_SHOW = visible_sequence(G1_FIB_2618, show_g1)
 
 
-# ==========================================================
-# 十七、绘制第二组 Fibonacci（上一组）
-# ==========================================================
-
-plot('G2 FIB 0', G2_FIB_0_SHOW, color=Color.hex('787b86'), linewidth=1)
-plot('G2 FIB 0.236', G2_FIB_236_SHOW, color=Color.hex('f44336'), linewidth=1)
-plot('G2 FIB 0.382', G2_FIB_382_SHOW, color=Color.hex('81c784'), linewidth=1)
-plot('G2 FIB 0.5', G2_FIB_500_SHOW, color=Color.hex('4caf50'), linewidth=1)
-plot('G2 FIB 0.618', G2_FIB_618_SHOW, color=Color.hex('009688'), linewidth=1)
-plot('G2 FIB 0.786', G2_FIB_786_SHOW, color=Color.hex('64b5f6'), linewidth=1)
-plot('G2 FIB 1.0', G2_FIB_1000_SHOW, color=Color.hex('787b86'), linewidth=1)
-
-plot('G2 EXT 1.272', G2_FIB_1272_SHOW, color=Color.hex('81c784'), linewidth=1)
-plot('G2 EXT 1.618', G2_FIB_1618_SHOW, color=Color.hex('2196f3'), linewidth=1)
-plot('G2 EXT 2.0', G2_FIB_2000_SHOW, color=Color.hex('f44336'), linewidth=1)
-plot('G2 EXT 2.618', G2_FIB_2618_SHOW, color=Color.hex('f44336'), linewidth=1)
+# G2显示控制
+G2_FIB_0_SHOW = visible_sequence(G2_FIB_0, show_g2)
+G2_FIB_236_SHOW = visible_sequence(G2_FIB_236, show_g2)
+G2_FIB_382_SHOW = visible_sequence(G2_FIB_382, show_g2)
+G2_FIB_500_SHOW = visible_sequence(G2_FIB_500, show_g2)
+G2_FIB_618_SHOW = visible_sequence(G2_FIB_618, show_g2)
+G2_FIB_786_SHOW = visible_sequence(G2_FIB_786, show_g2)
+G2_FIB_1000_SHOW = visible_sequence(G2_FIB_1000, show_g2)
+G2_FIB_1272_SHOW = visible_sequence(G2_FIB_1272, show_g2)
+G2_FIB_1618_SHOW = visible_sequence(G2_FIB_1618, show_g2)
+G2_FIB_2000_SHOW = visible_sequence(G2_FIB_2000, show_g2)
+G2_FIB_2618_SHOW = visible_sequence(G2_FIB_2618, show_g2)
 
 
-# ==========================================================
-# 十八、绘制第三组 Fibonacci（上上组）
-# ==========================================================
-
-plot('G3 FIB 0', G3_FIB_0_SHOW, color=Color.hex('787b86'), linewidth=1)
-plot('G3 FIB 0.236', G3_FIB_236_SHOW, color=Color.hex('f44336'), linewidth=1)
-plot('G3 FIB 0.382', G3_FIB_382_SHOW, color=Color.hex('81c784'), linewidth=1)
-plot('G3 FIB 0.5', G3_FIB_500_SHOW, color=Color.hex('4caf50'), linewidth=1)
-plot('G3 FIB 0.618', G3_FIB_618_SHOW, color=Color.hex('009688'), linewidth=1)
-plot('G3 FIB 0.786', G3_FIB_786_SHOW, color=Color.hex('64b5f6'), linewidth=1)
-plot('G3 FIB 1.0', G3_FIB_1000_SHOW, color=Color.hex('787b86'), linewidth=1)
-
-plot('G3 EXT 1.272', G3_FIB_1272_SHOW, color=Color.hex('81c784'), linewidth=1)
-plot('G3 EXT 1.618', G3_FIB_1618_SHOW, color=Color.hex('2196f3'), linewidth=1)
-plot('G3 EXT 2.0', G3_FIB_2000_SHOW, color=Color.hex('f44336'), linewidth=1)
-plot('G3 EXT 2.618', G3_FIB_2618_SHOW, color=Color.hex('f44336'), linewidth=1)
+# G3显示控制
+G3_FIB_0_SHOW = visible_sequence(G3_FIB_0, show_g3)
+G3_FIB_236_SHOW = visible_sequence(G3_FIB_236, show_g3)
+G3_FIB_382_SHOW = visible_sequence(G3_FIB_382, show_g3)
+G3_FIB_500_SHOW = visible_sequence(G3_FIB_500, show_g3)
+G3_FIB_618_SHOW = visible_sequence(G3_FIB_618, show_g3)
+G3_FIB_786_SHOW = visible_sequence(G3_FIB_786, show_g3)
+G3_FIB_1000_SHOW = visible_sequence(G3_FIB_1000, show_g3)
+G3_FIB_1272_SHOW = visible_sequence(G3_FIB_1272, show_g3)
+G3_FIB_1618_SHOW = visible_sequence(G3_FIB_1618, show_g3)
+G3_FIB_2000_SHOW = visible_sequence(G3_FIB_2000, show_g3)
+G3_FIB_2618_SHOW = visible_sequence(G3_FIB_2618, show_g3)
 
 
 # ==========================================================
-# 十九、输出参数
+# 十六、绘制摆动点
+# ==========================================================
+
+plot("Swing High", high_result, color=Color.hex("FF1744"), linewidth=2)
+
+plot("Swing Low", low_result, color=Color.hex("00C853"), linewidth=2)
+
+
+# ==========================================================
+# 十七、绘制第一组 Fibonacci（最新）
+# ==========================================================
+
+plot("G1 FIB 0", G1_FIB_0_SHOW, color=Color.hex("787b86"), linewidth=2)
+plot("G1 FIB 0.236", G1_FIB_236_SHOW, color=Color.hex("f44336"), linewidth=2)
+plot("G1 FIB 0.382", G1_FIB_382_SHOW, color=Color.hex("81c784"), linewidth=2)
+plot("G1 FIB 0.5", G1_FIB_500_SHOW, color=Color.hex("4caf50"), linewidth=2)
+plot("G1 FIB 0.618", G1_FIB_618_SHOW, color=Color.hex("009688"), linewidth=2)
+plot("G1 FIB 0.786", G1_FIB_786_SHOW, color=Color.hex("64b5f6"), linewidth=2)
+plot("G1 FIB 1.0", G1_FIB_1000_SHOW, color=Color.hex("787b86"), linewidth=2)
+
+plot("G1 EXT 1.272", G1_FIB_1272_SHOW, color=Color.hex("81c784"), linewidth=2)
+plot("G1 EXT 1.618", G1_FIB_1618_SHOW, color=Color.hex("2196f3"), linewidth=2)
+plot("G1 EXT 2.0", G1_FIB_2000_SHOW, color=Color.hex("f44336"), linewidth=2)
+plot("G1 EXT 2.618", G1_FIB_2618_SHOW, color=Color.hex("f44336"), linewidth=2)
+
+
+# ==========================================================
+# 十八、绘制第二组 Fibonacci（上一组）
+# ==========================================================
+
+plot("G2 FIB 0", G2_FIB_0_SHOW, color=Color.hex("787b86"), linewidth=1)
+plot("G2 FIB 0.236", G2_FIB_236_SHOW, color=Color.hex("f44336"), linewidth=1)
+plot("G2 FIB 0.382", G2_FIB_382_SHOW, color=Color.hex("81c784"), linewidth=1)
+plot("G2 FIB 0.5", G2_FIB_500_SHOW, color=Color.hex("4caf50"), linewidth=1)
+plot("G2 FIB 0.618", G2_FIB_618_SHOW, color=Color.hex("009688"), linewidth=1)
+plot("G2 FIB 0.786", G2_FIB_786_SHOW, color=Color.hex("64b5f6"), linewidth=1)
+plot("G2 FIB 1.0", G2_FIB_1000_SHOW, color=Color.hex("787b86"), linewidth=1)
+
+plot("G2 EXT 1.272", G2_FIB_1272_SHOW, color=Color.hex("81c784"), linewidth=1)
+plot("G2 EXT 1.618", G2_FIB_1618_SHOW, color=Color.hex("2196f3"), linewidth=1)
+plot("G2 EXT 2.0", G2_FIB_2000_SHOW, color=Color.hex("f44336"), linewidth=1)
+plot("G2 EXT 2.618", G2_FIB_2618_SHOW, color=Color.hex("f44336"), linewidth=1)
+
+
+# ==========================================================
+# 十九、绘制第三组 Fibonacci（上上组）
+# ==========================================================
+
+plot("G3 FIB 0", G3_FIB_0_SHOW, color=Color.hex("787b86"), linewidth=1)
+plot("G3 FIB 0.236", G3_FIB_236_SHOW, color=Color.hex("f44336"), linewidth=1)
+plot("G3 FIB 0.382", G3_FIB_382_SHOW, color=Color.hex("81c784"), linewidth=1)
+plot("G3 FIB 0.5", G3_FIB_500_SHOW, color=Color.hex("4caf50"), linewidth=1)
+plot("G3 FIB 0.618", G3_FIB_618_SHOW, color=Color.hex("009688"), linewidth=1)
+plot("G3 FIB 0.786", G3_FIB_786_SHOW, color=Color.hex("64b5f6"), linewidth=1)
+plot("G3 FIB 1.0", G3_FIB_1000_SHOW, color=Color.hex("787b86"), linewidth=1)
+
+plot("G3 EXT 1.272", G3_FIB_1272_SHOW, color=Color.hex("81c784"), linewidth=1)
+plot("G3 EXT 1.618", G3_FIB_1618_SHOW, color=Color.hex("2196f3"), linewidth=1)
+plot("G3 EXT 2.0", G3_FIB_2000_SHOW, color=Color.hex("f44336"), linewidth=1)
+plot("G3 EXT 2.618", G3_FIB_2618_SHOW, color=Color.hex("f44336"), linewidth=1)
+
+
+# ==========================================================
+# 二十、输出参数
 # ==========================================================
 
 # 摆动点
@@ -607,22 +614,17 @@ g3_b_series = c * 0 + g3_b
 g3_direction_series = c * 0 + g3_dir
 
 output_parameter(
-
     SWING_HIGH=swing_high_series,
     SWING_LOW=swing_low_series,
-
     G1_SWING_A=g1_a_series,
     G1_SWING_B=g1_b_series,
     G1_DIRECTION=g1_direction_series,
-
     G2_SWING_A=g2_a_series,
     G2_SWING_B=g2_b_series,
     G2_DIRECTION=g2_direction_series,
-
     G3_SWING_A=g3_a_series,
     G3_SWING_B=g3_b_series,
     G3_DIRECTION=g3_direction_series,
-
     G1_FIB_0=G1_FIB_0,
     G1_FIB_236=G1_FIB_236,
     G1_FIB_382=G1_FIB_382,
@@ -634,7 +636,6 @@ output_parameter(
     G1_FIB_1618=G1_FIB_1618,
     G1_FIB_2000=G1_FIB_2000,
     G1_FIB_2618=G1_FIB_2618,
-
     G2_FIB_0=G2_FIB_0,
     G2_FIB_236=G2_FIB_236,
     G2_FIB_382=G2_FIB_382,
@@ -646,7 +647,6 @@ output_parameter(
     G2_FIB_1618=G2_FIB_1618,
     G2_FIB_2000=G2_FIB_2000,
     G2_FIB_2618=G2_FIB_2618,
-
     G3_FIB_0=G3_FIB_0,
     G3_FIB_236=G3_FIB_236,
     G3_FIB_382=G3_FIB_382,
@@ -658,6 +658,5 @@ output_parameter(
     G3_FIB_1618=G3_FIB_1618,
     G3_FIB_2000=G3_FIB_2000,
     G3_FIB_2618=G3_FIB_2618,
-
-    ATR=atr
+    ATR=atr,
 )

@@ -1,18 +1,22 @@
+
 # ==========================================================
 # FIBONACCI TIME ZONES
 # 独立指标：Fibonacci Time Zones + ZigZag
-# 未来时间线投射优化版
+# 第一轮性能优化版
 #
 # 保留：
-# 1. 原 ZigZag 算法
+# 1. 原 ZigZag 摆动点识别算法
 # 2. ATR deviation 过滤
-# 3. Fibonacci 锚点和倍数
+# 3. 原 Fibonacci 锚点和倍数
 # 4. 最后一根K线 + 动态 ref 未来投射
 # 5. 12组 Time Zones 竖线
 #
-# 精简：
-# 1. 删除全部 TZ Label
-# 2. 删除标签显示参数及相关条件计算
+# 优化：
+# 1. 关闭 ZigZag 结构线时跳过折线计算
+# 2. 删除高低点两次 build_sequence()
+# 3. 直接使用 high / low 绘制摆动点
+# 4. 关闭摆动点时跳过条件序列构建
+# 5. 删除未使用变量
 # ==========================================================
 
 import math
@@ -59,7 +63,11 @@ tr1 = h - l
 tr2 = abs(h - prev_close)
 tr3 = abs(l - prev_close)
 
-tr = iff(tr1 >= tr2, iff(tr1 >= tr3, tr1, tr3), iff(tr2 >= tr3, tr2, tr3))
+tr = iff(
+    tr1 >= tr2,
+    iff(tr1 >= tr3, tr1, tr3),
+    iff(tr2 >= tr3, tr2, tr3)
+)
 
 atr = smma(tr, 10, 1)
 
@@ -79,7 +87,6 @@ for i in range(n):
 # Sequence工具函数
 # ==========================================================
 
-
 def build_sequence(values):
 
     result = c * math.nan
@@ -87,17 +94,13 @@ def build_sequence(values):
     for i in range(n):
 
         if values[i] is not None:
-            result = iff(bar_index == i, float(values[i]), result)
+            result = iff(
+                bar_index == i,
+                float(values[i]),
+                result
+            )
 
     return result
-
-
-def visible_sequence(sequence, enabled):
-
-    if enabled:
-        return sequence
-    else:
-        return c * math.nan
 
 
 def visible_condition(condition, enabled):
@@ -161,14 +164,18 @@ for i in range(zz_radius, n - zz_radius):
 
     if current_close > 0 and candidate_price > 0:
 
-        threshold = current_atr / current_close * 100.0 * tz_deviation
+        threshold = (
+            current_atr / current_close * 100.0 * tz_deviation
+        )
 
     else:
         threshold = 0.0
 
     if zz_last_type == 0:
 
-        zz_pivots.append((i, candidate_price, candidate_type))
+        zz_pivots.append(
+            (i, candidate_price, candidate_type)
+        )
 
         zz_last_type = candidate_type
         zz_last_price = candidate_price
@@ -177,13 +184,17 @@ for i in range(zz_radius, n - zz_radius):
 
     if candidate_type == zz_last_type:
 
-        replace = (candidate_type == 1 and candidate_price > zz_last_price) or (
-            candidate_type == -1 and candidate_price < zz_last_price
+        replace = (
+            (candidate_type == 1 and candidate_price > zz_last_price) or (candidate_type == -1 and candidate_price < zz_last_price)
         )
 
         if replace:
 
-            zz_pivots[-1] = (i, candidate_price, candidate_type)
+            zz_pivots[-1] = (
+                i,
+                candidate_price,
+                candidate_type
+            )
 
             zz_last_price = candidate_price
 
@@ -191,7 +202,9 @@ for i in range(zz_radius, n - zz_radius):
 
     if candidate_price > 0:
 
-        deviation = abs(100.0 * (candidate_price - zz_last_price) / candidate_price)
+        deviation = abs(
+            100.0 * (candidate_price - zz_last_price) / candidate_price
+        )
 
     else:
         deviation = 0.0
@@ -199,96 +212,97 @@ for i in range(zz_radius, n - zz_radius):
     if deviation <= threshold:
         continue
 
-    zz_pivots.append((i, candidate_price, candidate_type))
+    zz_pivots.append(
+        (i, candidate_price, candidate_type)
+    )
 
     zz_last_type = candidate_type
     zz_last_price = candidate_price
 
 
 # ==========================================================
-# ZigZag折线序列
+# ZigZag结构线
+# 仅在开启显示时执行计算
 # ==========================================================
 
-zz_line_values = [None] * n
+if show_zz_line:
 
-if len(zz_pivots) >= 2:
+    zz_line_values = [None] * n
 
-    for p in range(len(zz_pivots) - 1):
+    if len(zz_pivots) >= 2:
 
-        x1, y1, unused1 = zz_pivots[p]
-        x2, y2, unused2 = zz_pivots[p + 1]
+        for p in range(len(zz_pivots) - 1):
 
-        if x2 <= x1:
-            continue
+            x1, y1, unused1 = zz_pivots[p]
+            x2, y2, unused2 = zz_pivots[p + 1]
 
-        for k in range(x1, x2 + 1):
+            if x2 <= x1:
+                continue
 
-            ratio = (k - x1) / float(x2 - x1)
+            for k in range(x1, x2 + 1):
 
-            zz_line_values[k] = y1 + (y2 - y1) * ratio
+                ratio = (k - x1) / float(x2 - x1)
 
+                zz_line_values[k] = (
+                    y1 + (y2 - y1) * ratio
+                )
 
-ZZ_LINE = build_sequence(zz_line_values)
+    ZZ_LINE = build_sequence(zz_line_values)
+
+else:
+
+    ZZ_LINE = c * math.nan
+
 
 plot(
     "ZigZag",
-    visible_sequence(ZZ_LINE, show_zz_line),
+    ZZ_LINE,
     color=Color.hex("#C77A08"),
-    linewidth=2,
+    linewidth=2
 )
 
 
 # ==========================================================
 # ZigZag摆动点
+# 直接使用 high / low，不再构建价格序列
 # ==========================================================
 
-zz_high_values = [None] * n
-zz_low_values = [None] * n
+zz_high_condition = (bar_index == -999999)
+zz_low_condition = (bar_index == -999999)
 
-for point in zz_pivots:
+if show_zz_swings:
 
-    if point[2] == 1:
+    for point in zz_pivots:
 
-        zz_high_values[point[0]] = point[1]
+        if point[2] == 1:
 
-    else:
+            zz_high_condition = (
+                zz_high_condition | (bar_index == point[0])
+            )
 
-        zz_low_values[point[0]] = point[1]
+        else:
 
+            zz_low_condition = (
+                zz_low_condition | (bar_index == point[0])
+            )
 
-zz_high_condition = bar_index == -999999
-zz_low_condition = bar_index == -999999
-
-for i in range(n):
-
-    if zz_high_values[i] is not None:
-
-        zz_high_condition = zz_high_condition | (bar_index == i)
-
-    if zz_low_values[i] is not None:
-
-        zz_low_condition = zz_low_condition | (bar_index == i)
-
-
-ZZ_HIGH = build_sequence(zz_high_values)
-ZZ_LOW = build_sequence(zz_low_values)
 
 plot_text(
     "ZigZag High",
     visible_condition(zz_high_condition, show_zz_swings),
-    ZZ_HIGH,
+    h,
     "▼",
     Color.hex("#D4A5A5"),
-    2,
+    2
 )
 
 plot_text(
     "ZigZag Low",
     visible_condition(zz_low_condition, show_zz_swings),
-    ZZ_LOW,
+    l,
     "▲",
     Color.hex("#8FAADC"),
-    2,
+    2
 )
 
 
@@ -297,29 +311,24 @@ plot_text(
 # 锚点算法保持不变
 # ==========================================================
 
-tz_levels = [-1, 0, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89]
-
 tz_reference = 0
-
 tz_mid_index = -1
-tz_end_index = -1
-
-tz_mid_price = 0.0
-tz_end_price = 0.0
 
 if len(zz_pivots) >= 2:
 
-    segment_index = len(zz_pivots) - 2 - int(tz_history)
+    segment_index = (
+        len(zz_pivots) - 2 - int(tz_history)
+    )
 
     if segment_index >= 0:
 
         tz_mid_index = zz_pivots[segment_index][0]
-        tz_mid_price = zz_pivots[segment_index][1]
 
         tz_end_index = zz_pivots[segment_index + 1][0]
-        tz_end_price = zz_pivots[segment_index + 1][1]
 
-        tz_reference = int(round(tz_end_index - tz_mid_index))
+        tz_reference = int(
+            round(tz_end_index - tz_mid_index)
+        )
 
 
 # ==========================================================
@@ -331,17 +340,25 @@ if n > 0:
     chart_max_price = max(high_values)
     chart_min_price = min(low_values)
 
-    chart_price_range = chart_max_price - chart_min_price
+    chart_price_range = (
+        chart_max_price - chart_min_price
+    )
 
     if chart_price_range <= 0:
 
-        chart_price_range = max(abs(chart_max_price), 1.0) * 0.02
+        chart_price_range = (
+            max(abs(chart_max_price), 1.0) * 0.02
+        )
 
     chart_padding = chart_price_range * 0.02
 
-    tz_plot_top = chart_max_price + chart_padding
+    tz_plot_top = (
+        chart_max_price + chart_padding
+    )
 
-    tz_plot_bottom = chart_min_price - chart_padding
+    tz_plot_bottom = (
+        chart_min_price - chart_padding
+    )
 
 else:
 
@@ -412,7 +429,7 @@ plot_stickline(
     TZ_LINE_EMPTY,
     TZ_LINE_DASHED,
     TZ_LINE_COLOR,
-    tz_offset_0,
+    tz_offset_0
 )
 
 
@@ -429,7 +446,7 @@ plot_stickline(
     TZ_LINE_EMPTY,
     TZ_LINE_DASHED,
     TZ_LINE_COLOR,
-    tz_offset_1,
+    tz_offset_1
 )
 
 
@@ -446,7 +463,7 @@ plot_stickline(
     TZ_LINE_EMPTY,
     TZ_LINE_DASHED,
     TZ_LINE_COLOR,
-    tz_offset_2,
+    tz_offset_2
 )
 
 
@@ -463,7 +480,7 @@ plot_stickline(
     TZ_LINE_EMPTY,
     TZ_LINE_DASHED,
     TZ_LINE_COLOR,
-    tz_offset_3,
+    tz_offset_3
 )
 
 
@@ -480,7 +497,7 @@ plot_stickline(
     TZ_LINE_EMPTY,
     TZ_LINE_DASHED,
     TZ_LINE_COLOR,
-    tz_offset_4,
+    tz_offset_4
 )
 
 
@@ -497,7 +514,7 @@ plot_stickline(
     TZ_LINE_EMPTY,
     TZ_LINE_DASHED,
     TZ_LINE_COLOR,
-    tz_offset_5,
+    tz_offset_5
 )
 
 
@@ -514,7 +531,7 @@ plot_stickline(
     TZ_LINE_EMPTY,
     TZ_LINE_DASHED,
     TZ_LINE_COLOR,
-    tz_offset_6,
+    tz_offset_6
 )
 
 
@@ -531,7 +548,7 @@ plot_stickline(
     TZ_LINE_EMPTY,
     TZ_LINE_DASHED,
     TZ_LINE_COLOR,
-    tz_offset_7,
+    tz_offset_7
 )
 
 
@@ -548,7 +565,7 @@ plot_stickline(
     TZ_LINE_EMPTY,
     TZ_LINE_DASHED,
     TZ_LINE_COLOR,
-    tz_offset_8,
+    tz_offset_8
 )
 
 
@@ -565,7 +582,7 @@ plot_stickline(
     TZ_LINE_EMPTY,
     TZ_LINE_DASHED,
     TZ_LINE_COLOR,
-    tz_offset_9,
+    tz_offset_9
 )
 
 
@@ -582,7 +599,7 @@ plot_stickline(
     TZ_LINE_EMPTY,
     TZ_LINE_DASHED,
     TZ_LINE_COLOR,
-    tz_offset_10,
+    tz_offset_10
 )
 
 
@@ -599,7 +616,7 @@ plot_stickline(
     TZ_LINE_EMPTY,
     TZ_LINE_DASHED,
     TZ_LINE_COLOR,
-    tz_offset_11,
+    tz_offset_11
 )
 
 
