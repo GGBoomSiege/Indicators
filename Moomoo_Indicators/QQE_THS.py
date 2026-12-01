@@ -1,4 +1,3 @@
-
 # ==========================================================
 # 顶底先机 + QQE MOD (0-Axis Resonance) V3.0
 # Futu Python
@@ -19,17 +18,17 @@
 # 6. 全部绘图和输出接口
 # ==========================================================
 
-indicator('QQE_THS', '顶底先机 + QQE MOD', False)
+indicator("QQE_THS", "顶底先机 + QQE MOD", False)
 
 from fta import ema, sma, smma, hhv, llv
 from fmath import stdp
 from ftool import iff, value_when
 from fplot import plot_text
 
-
 # ==========================================================
 # 一、基础交叉判断
 # ==========================================================
+
 
 def cross_up(a, b):
     return (a > b) & (a.ref(1) <= b.ref(1))
@@ -43,6 +42,7 @@ def cross_down(a, b):
 # 二、同花顺 SMA(x,n,1)
 # ==========================================================
 
+
 def sma_ths(x, n):
 
     return smma(x, n, 1)
@@ -51,6 +51,7 @@ def sma_ths(x, n):
 # ==========================================================
 # 三、RSI计算
 # ==========================================================
+
 
 def calc_rsi_series(src, n):
 
@@ -64,14 +65,9 @@ def calc_rsi_series(src, n):
 
     total = avg_up + avg_down
 
-    rsi = iff(
-        total > 0,
-        100.0 * avg_up / total,
-        50.0
-    )
+    rsi = iff(total > 0, 100.0 * avg_up / total, 50.0)
 
     return rsi
-
 
 
 # ==========================================================
@@ -79,31 +75,20 @@ def calc_rsi_series(src, n):
 # V3.1：支持共享原始RSI
 # ==========================================================
 
-def calc_qqe_components_from_rsi(
-    rsi,
-    rsi_len,
-    smooth_len
-):
+
+def calc_qqe_components_from_rsi(rsi, rsi_len, smooth_len):
 
     # 平滑RSI
-    smoothed_rsi = ema(
-        rsi,
-        smooth_len
-    )
+    smoothed_rsi = ema(rsi, smooth_len)
 
     # RSI ATR
-    atr_rsi = abs(
-        smoothed_rsi - smoothed_rsi.ref(1)
-    )
+    atr_rsi = abs(smoothed_rsi - smoothed_rsi.ref(1))
 
     # Wilder长度
     wilders_len = rsi_len * 2 - 1
 
     # 平滑RSI ATR
-    smoothed_atr_rsi = ema(
-        atr_rsi,
-        wilders_len
-    )
+    smoothed_atr_rsi = ema(atr_rsi, wilders_len)
 
     return smoothed_rsi, smoothed_atr_rsi
 
@@ -111,17 +96,9 @@ def calc_qqe_components_from_rsi(
 def calc_qqe_components(src, rsi_len, smooth_len):
 
     # 独立计算RSI
-    rsi = calc_rsi_series(
-        src,
-        rsi_len
-    )
+    rsi = calc_rsi_series(src, rsi_len)
 
-    return calc_qqe_components_from_rsi(
-        rsi,
-        rsi_len,
-        smooth_len
-    )
-
+    return calc_qqe_components_from_rsi(rsi, rsi_len, smooth_len)
 
 
 # ==========================================================
@@ -150,16 +127,14 @@ def build_qqe_trend(smoothed_rsi, smoothed_atr_rsi, qqe_factor):
 
     previous_long_band = long_band.ref(1)
 
-    long_condition = ((previous_rsi > previous_long_band) & (smoothed_rsi > previous_long_band))
+    long_condition = (previous_rsi > previous_long_band) & (
+        smoothed_rsi > previous_long_band
+    )
 
     long_band = iff(
         long_condition,
-        iff(
-            previous_long_band > new_long_band,
-            previous_long_band,
-            new_long_band
-        ),
-        new_long_band
+        iff(previous_long_band > new_long_band, previous_long_band, new_long_band),
+        new_long_band,
     )
 
     # ==================================================
@@ -170,18 +145,14 @@ def build_qqe_trend(smoothed_rsi, smoothed_atr_rsi, qqe_factor):
 
     previous_short_band = short_band.ref(1)
 
-    short_condition = (
-        (previous_rsi < previous_short_band) & (smoothed_rsi < previous_short_band)
+    short_condition = (previous_rsi < previous_short_band) & (
+        smoothed_rsi < previous_short_band
     )
 
     short_band = iff(
         short_condition,
-        iff(
-            previous_short_band < new_short_band,
-            previous_short_band,
-            new_short_band
-        ),
-        new_short_band
+        iff(previous_short_band < new_short_band, previous_short_band, new_short_band),
+        new_short_band,
     )
 
     # ==================================================
@@ -191,15 +162,15 @@ def build_qqe_trend(smoothed_rsi, smoothed_atr_rsi, qqe_factor):
     # Pine:
     # ta.cross(smoothedRsi, shortBand[1])
 
-    cross_short = (
-        cross_up(smoothed_rsi, previous_short_band) | cross_down(smoothed_rsi, previous_short_band)
+    cross_short = cross_up(smoothed_rsi, previous_short_band) | cross_down(
+        smoothed_rsi, previous_short_band
     )
 
     # Pine:
     # ta.cross(longBand[1], smoothedRsi)
 
-    cross_long = (
-        cross_up(previous_long_band, smoothed_rsi) | cross_down(previous_long_band, smoothed_rsi)
+    cross_long = cross_up(previous_long_band, smoothed_rsi) | cross_down(
+        previous_long_band, smoothed_rsi
     )
 
     # ==================================================
@@ -208,33 +179,22 @@ def build_qqe_trend(smoothed_rsi, smoothed_atr_rsi, qqe_factor):
 
     trend_direction = smoothed_rsi * 0
 
-    trend_direction = iff(
-        cross_short,
-        1,
-        iff(
-            cross_long,
-            -1,
-            trend_direction.ref(1)
-        )
-    )
+    trend_direction = iff(cross_short, 1, iff(cross_long, -1, trend_direction.ref(1)))
 
     # ==================================================
     # 6. 输出 QQE 趋势线
     # ==================================================
 
-    qqe_trend_line = iff(
-        trend_direction == 1,
-        long_band,
-        short_band
-    )
+    qqe_trend_line = iff(trend_direction == 1, long_band, short_band)
 
     return qqe_trend_line
+
 
 # ==========================================================
 # 六、用户参数
 # ==========================================================
 
-if __name__ == '__main__':
+if __name__ == "__main__":
 
     # ------------------------------
     # THS顶底先机参数
@@ -278,66 +238,37 @@ if __name__ == '__main__':
 
     src = close()
 
-
     # ======================================================
     # 七、同花顺顶底先机计算
     # ======================================================
 
-    lowest_price = llv(
-        low(),
-        ths_length
-    )
+    lowest_price = llv(low(), ths_length)
 
-    highest_price = hhv(
-        high(),
-        ths_length
-    )
+    highest_price = hhv(high(), ths_length)
 
-    price_range = (
-        highest_price - lowest_price
-    )
+    price_range = highest_price - lowest_price
 
-    var1 = iff(
-        price_range > 0,
-        (src - lowest_price) / price_range * 100,
-        50
-    )
+    var1 = iff(price_range > 0, (src - lowest_price) / price_range * 100, 50)
 
     # 同花顺三次递归SMA
-    var2 = sma_ths(
-        var1,
-        ths_wave_length
-    )
+    var2 = sma_ths(var1, ths_wave_length)
 
-    var3 = sma_ths(
-        var2,
-        ths_wave_length
-    )
+    var3 = sma_ths(var2, ths_wave_length)
 
-    var4 = sma_ths(
-        var3,
-        ths_seg_length
-    )
+    var4 = sma_ths(var3, ths_seg_length)
 
     # 零轴化
     ths_wave = var3 - 50
     ths_seg = var4 - 50
 
-
     # ======================================================
     # 八、顶底信号
     # ======================================================
 
-    bottom_signal = (
-        cross_up(ths_wave, ths_seg) & (ths_wave < bottom_level)
-    )
+    bottom_signal = cross_up(ths_wave, ths_seg) & (ths_wave < bottom_level)
 
-    top_signal = (
-        cross_down(ths_wave, ths_seg) & (ths_wave > top_level)
-    )
+    top_signal = cross_down(ths_wave, ths_seg) & (ths_wave > top_level)
 
-
-  
     # ======================================================
     # 九、Primary / Secondary QQE
     # V3.1：进一步共享RSI计算
@@ -350,10 +281,7 @@ if __name__ == '__main__':
     if rsi_len_1 == rsi_len_2:
 
         # 原始RSI只计算一次
-        shared_rsi = calc_rsi_series(
-            src,
-            rsi_len_1
-        )
+        shared_rsi = calc_rsi_series(src, rsi_len_1)
 
         # ----------------------------------------------
         # 情况1A：平滑周期也相同
@@ -361,27 +289,19 @@ if __name__ == '__main__':
 
         if rsi_smooth_1 == rsi_smooth_2:
 
-            shared_smoothed_rsi, shared_smoothed_atr_rsi = (
-                calc_qqe_components_from_rsi(
-                    shared_rsi,
-                    rsi_len_1,
-                    rsi_smooth_1
-                )
+            shared_smoothed_rsi, shared_smoothed_atr_rsi = calc_qqe_components_from_rsi(
+                shared_rsi, rsi_len_1, rsi_smooth_1
             )
 
             primary_rsi = shared_smoothed_rsi
             secondary_rsi = shared_smoothed_rsi
 
             primary_trend = build_qqe_trend(
-                shared_smoothed_rsi,
-                shared_smoothed_atr_rsi,
-                qqe_factor_1
+                shared_smoothed_rsi, shared_smoothed_atr_rsi, qqe_factor_1
             )
 
             secondary_trend = build_qqe_trend(
-                shared_smoothed_rsi,
-                shared_smoothed_atr_rsi,
-                qqe_factor_2
+                shared_smoothed_rsi, shared_smoothed_atr_rsi, qqe_factor_2
             )
 
         # ----------------------------------------------
@@ -392,36 +312,23 @@ if __name__ == '__main__':
 
             # 共享原始RSI，分别计算平滑RSI和ATR
             primary_smoothed_rsi, primary_smoothed_atr_rsi = (
-                calc_qqe_components_from_rsi(
-                    shared_rsi,
-                    rsi_len_1,
-                    rsi_smooth_1
-                )
+                calc_qqe_components_from_rsi(shared_rsi, rsi_len_1, rsi_smooth_1)
             )
 
             secondary_smoothed_rsi, secondary_smoothed_atr_rsi = (
-                calc_qqe_components_from_rsi(
-                    shared_rsi,
-                    rsi_len_2,
-                    rsi_smooth_2
-                )
+                calc_qqe_components_from_rsi(shared_rsi, rsi_len_2, rsi_smooth_2)
             )
 
             primary_rsi = primary_smoothed_rsi
             secondary_rsi = secondary_smoothed_rsi
 
             primary_trend = build_qqe_trend(
-                primary_smoothed_rsi,
-                primary_smoothed_atr_rsi,
-                qqe_factor_1
+                primary_smoothed_rsi, primary_smoothed_atr_rsi, qqe_factor_1
             )
 
             secondary_trend = build_qqe_trend(
-                secondary_smoothed_rsi,
-                secondary_smoothed_atr_rsi,
-                qqe_factor_2
+                secondary_smoothed_rsi, secondary_smoothed_atr_rsi, qqe_factor_2
             )
-
 
     # ------------------------------------------------------
     # 情况2：主次RSI周期不同
@@ -430,215 +337,140 @@ if __name__ == '__main__':
     else:
 
         # 两套QQE完全独立计算
-        primary_smoothed_rsi, primary_smoothed_atr_rsi = (
-            calc_qqe_components(
-                src,
-                rsi_len_1,
-                rsi_smooth_1
-            )
+        primary_smoothed_rsi, primary_smoothed_atr_rsi = calc_qqe_components(
+            src, rsi_len_1, rsi_smooth_1
         )
 
-        secondary_smoothed_rsi, secondary_smoothed_atr_rsi = (
-            calc_qqe_components(
-                src,
-                rsi_len_2,
-                rsi_smooth_2
-            )
+        secondary_smoothed_rsi, secondary_smoothed_atr_rsi = calc_qqe_components(
+            src, rsi_len_2, rsi_smooth_2
         )
 
         primary_rsi = primary_smoothed_rsi
         secondary_rsi = secondary_smoothed_rsi
 
         primary_trend = build_qqe_trend(
-            primary_smoothed_rsi,
-            primary_smoothed_atr_rsi,
-            qqe_factor_1
+            primary_smoothed_rsi, primary_smoothed_atr_rsi, qqe_factor_1
         )
 
         secondary_trend = build_qqe_trend(
-            secondary_smoothed_rsi,
-            secondary_smoothed_atr_rsi,
-            qqe_factor_2
+            secondary_smoothed_rsi, secondary_smoothed_atr_rsi, qqe_factor_2
         )
 
     # ======================================================
     # 十、Primary QQE布林带
     # ======================================================
 
-    primary_shifted = (
-        primary_trend - 50.0
-    )
+    primary_shifted = primary_trend - 50.0
 
-    bb_basis = sma(
-        primary_shifted,
-        bb_len
-    )
+    bb_basis = sma(primary_shifted, bb_len)
 
-    bb_dev = (
-        stdp(primary_shifted, bb_len) * bb_mult
-    )
+    bb_dev = stdp(primary_shifted, bb_len) * bb_mult
 
     bb_upper = bb_basis + bb_dev
     bb_lower = bb_basis - bb_dev
 
-
- 
     # ======================================================
     # 十一、QQE能量柱
-    # 对齐 TradingView QQE MOD 颜色逻辑
     # ======================================================
 
     sec_rsi_shifted = secondary_rsi - 50.0
     pri_rsi_shifted = primary_rsi - 50.0
 
-    # 蓝色信号
-    qqe_up = (
-        (sec_rsi_shifted > threshold_2) & (pri_rsi_shifted > bb_upper)
+    # 蓝色：多头共振
+    qqe_up = (sec_rsi_shifted > threshold_2) & (pri_rsi_shifted > bb_upper)
+
+    # 红色：空头共振
+    qqe_down = (sec_rsi_shifted < -threshold_2) & (pri_rsi_shifted < bb_lower)
+
+    # 灰色：超出阈值，但没有形成多空共振
+    qqe_gray = ((sec_rsi_shifted > threshold_2) | (sec_rsi_shifted < -threshold_2)) & ~(
+        qqe_up | qqe_down
     )
 
-    # 红色信号
-    qqe_down = (
-        (sec_rsi_shifted < -threshold_2) & (pri_rsi_shifted < bb_lower)
-    )
-
-    # 灰色基础柱：次级RSI超出正负阈值
-    qqe_gray = (
-        (sec_rsi_shifted > threshold_2) | (sec_rsi_shifted < -threshold_2)
-    )
-
-    # 保留原有输出接口的定义
+    # 保留原有输出接口
     qqe_base = ~(qqe_up | qqe_down)
 
-    # 始终使用次级RSI作为量柱数值
+    # 能量柱数值
     qqe_hist = sec_rsi_shifted
 
-    # 分别构建三种颜色的量柱序列
-    qqe_hist_gray = iff(
-        qqe_gray,
-        qqe_hist,
-        src * float('nan')
-    )
+    # 三种颜色分别建立绘图序列
+    qqe_hist_gray = iff(qqe_gray, qqe_hist, src * float("nan"))
 
-    qqe_hist_up = iff(
-        qqe_up,
-        qqe_hist,
-        src * float('nan')
-    )
+    qqe_hist_up = iff(qqe_up, qqe_hist, src * float("nan"))
 
-    qqe_hist_down = iff(
-        qqe_down,
-        qqe_hist,
-        src * float('nan')
-    )
+    qqe_hist_down = iff(qqe_down, qqe_hist, src * float("nan"))
 
     # ======================================================
     # 十二、绘图：THS顶底先机
     # ======================================================
 
-    plot(
-        'THS Wave',
-        ths_wave,
-        color=Color.hex('2962FF'),
-        linewidth=2
-    )
+    plot("THS Wave", ths_wave, color=Color.hex("2962FF"), linewidth=2)
 
-    plot(
-        'THS Segment',
-        ths_seg,
-        color=Color.hex('FF9800'),
-        linewidth=2
-    )
-
+    plot("THS Segment", ths_seg, color=Color.hex("FF9800"), linewidth=2)
 
     # ======================================================
-    # 十三、绘图：QQE MOD
-    # 三层量柱，匹配 TradingView 显示逻辑
+    # 十三、绘图：QQE MOD 三色能量柱
+    # 每种颜色使用独立绘图对象
     # ======================================================
 
-    # 第一层：灰色基础量柱
     plot(
-        'QQE MOD Gray',
+        "QQE MOD Gray",
         qqe_hist_gray,
-        color=Color.hex('707070'),
+        color=Color.hex("707070"),
         style=Line.histogram,
-        linewidth=6
+        linewidth=6,
     )
 
-    # 第二层：蓝色上涨信号
     plot(
-        'QQE MOD Up',
+        "QQE MOD Up",
         qqe_hist_up,
-        color=Color.hex('00C3FF'),
+        color=Color.hex("00C3FF"),
         style=Line.histogram,
-        linewidth=6
+        linewidth=6,
     )
 
-    # 第三层：红色下跌信号
     plot(
-        'QQE MOD Down',
+        "QQE MOD Down",
         qqe_hist_down,
-        color=Color.hex('FF0062'),
+        color=Color.hex("FF0062"),
         style=Line.histogram,
-        linewidth=6
+        linewidth=6,
     )
-
 
     # ======================================================
     # 十四、零轴及参考线
     # ======================================================
 
-    plot_hline('Zero Axis', 0)
+    plot_hline("Zero Axis", 0)
 
-    plot_hline('Upper 30', 30)
+    plot_hline("Upper 30", 30)
 
-    plot_hline('Lower -30', -30)
-
+    plot_hline("Lower -30", -30)
 
     # ======================================================
     # 十五、抄底 / 逃顶文字标记
     # ======================================================
 
-    plot_text(
-        'Bottom Label',
-        bottom_signal,
-        -35,
-        '抄底',
-        Color.hex('00C853'),
-        2
-    )
+    plot_text("Bottom Label", bottom_signal, -35, "抄底", Color.hex("00C853"), 2)
 
-    plot_text(
-        'Top Label',
-        top_signal,
-        35,
-        '逃顶',
-        Color.hex('FF1744'),
-        2
-    )
-
+    plot_text("Top Label", top_signal, 35, "逃顶", Color.hex("FF1744"), 2)
 
     # ======================================================
     # 十六、信号输出
     # ======================================================
 
     output_parameter(
-
         THS_WAVE=ths_wave,
         THS_SEG=ths_seg,
-
         BOTTOM_SIGNAL=bottom_signal,
         TOP_SIGNAL=top_signal,
-
         PRIMARY_RSI=primary_rsi,
         SECONDARY_RSI=secondary_rsi,
-
         PRIMARY_TREND=primary_trend,
         SECONDARY_TREND=secondary_trend,
-
         BB_UPPER=bb_upper,
         BB_LOWER=bb_lower,
-
         QQE_UP=qqe_up,
         QQE_DOWN=qqe_down,
-        QQE_BASE=qqe_base
+        QQE_BASE=qqe_base,
     )
