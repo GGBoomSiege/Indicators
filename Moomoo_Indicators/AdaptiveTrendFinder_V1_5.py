@@ -2,7 +2,7 @@ from fta import sma, wma
 from fmath import ln
 from ftool import iff
 
-indicator("AdaptiveTrendFinder_V1_5", "ATF V1.5", True)
+indicator("AdaptiveTrendFinder_V1_6", "ATF V1.6", True)
 
 
 # ==========================================
@@ -13,12 +13,10 @@ period_mode = input_parameter("使用长期通道", False)
 
 dev_multiplier = input_parameter("通道倍数", 2.0)
 
-# 年化周期数：
 # 股票日线 = 252
 # 股票周线 = 52
 # 数字货币日线 = 365
 # 不计算 CAGR = 0
-
 annual_multiplier = input_parameter("年化周期数", 252)
 
 
@@ -28,10 +26,8 @@ annual_multiplier = input_parameter("年化周期数", 252)
 
 src = close()
 
-# 对数价格只计算一次
 log_src = ln(src)
 
-# 对数价格平方只计算一次
 log_src_sq = log_src * log_src
 
 
@@ -42,10 +38,7 @@ log_src_sq = log_src * log_src
 
 def calc_dev(source, log_source, log_source_sq, length):
 
-    # --------------------------------------
-    # A. 三个基础统计量
-    # --------------------------------------
-
+    # 基础统计量
     sum_y = sma(log_source, length) * length
 
     sum_yx = (length + 1) * sum_y - length * (length + 1) / 2.0 * wma(
@@ -54,10 +47,7 @@ def calc_dev(source, log_source, log_source_sq, length):
 
     sum_y2 = sma(log_source_sq, length) * length
 
-    # --------------------------------------
-    # B. 回归斜率与截距
-    # --------------------------------------
-
+    # 回归斜率与截距
     average = sum_y / length
 
     variance_x = length * (length * length - 1) / 12.0
@@ -68,10 +58,7 @@ def calc_dev(source, log_source, log_source_sq, length):
 
     intercept = average - slope * (length - 1) / 2.0
 
-    # --------------------------------------
-    # C. 标准差与 Pearson's R
-    # --------------------------------------
-
+    # 标准差与 Pearson R
     sum_dxx = sum_y2 - sum_y * sum_y / length
 
     sum_dev = sum_dxx - slope * cross_xy
@@ -88,10 +75,7 @@ def calc_dev(source, log_source, log_source_sq, length):
 
     pearson_raw = slope * cross_xy / (safe_divisor**0.5)
 
-    # --------------------------------------
-    # D. 数据有效性
-    # --------------------------------------
-
+    # 数据有效性
     valid_data = (source.ref(length - 1) > 0) & (sum_dxx > 0) & (divisor > 0)
 
     pearson_r = iff(valid_data, pearson_raw, -2.0)
@@ -108,22 +92,18 @@ periods = []
 if period_mode:
 
     # 长期通道：300 ~ 1200，步长50
-
     for i in range(19):
-
         periods.append(300 + i * 50)
 
 else:
 
     # 短期通道：20 ~ 200，步长10
-
     for i in range(19):
-
         periods.append(20 + i * 10)
 
 
 # ==========================================
-# 5. 自动寻找最高 Pearson's R
+# 5. 自动寻找最高 Pearson R
 # ==========================================
 
 highest_pearson_r = src * 0 - 2.0
@@ -145,27 +125,15 @@ for length in periods:
 
     better = pearson_r > highest_pearson_r
 
-    # 更新最高 Pearson R
-
     highest_pearson_r = iff(better, pearson_r, highest_pearson_r)
-
-    # 更新最优周期
 
     detected_period = iff(better, src * 0 + length, detected_period)
 
-    # 更新标准差
-
     detected_std_dev = iff(better, std_dev, detected_std_dev)
-
-    # 更新斜率
 
     detected_slope = iff(better, slope, detected_slope)
 
-    # 更新截距
-
     detected_intercept = iff(better, intercept, detected_intercept)
-
-    # 保存所选周期起点的实际收盘价
 
     detected_start_close = iff(better, src.ref(length - 1), detected_start_close)
 
@@ -179,33 +147,21 @@ valid_period = detected_period > 0
 safe_period = iff(valid_period, detected_period, 1.0)
 
 
-# ------------------------------------------
-# A. 回归线起点
-# ------------------------------------------
-
+# 回归线起点
 middle_start = 2.718281828459045 ** (
     detected_intercept + detected_slope * (safe_period - 1)
 )
 
 
-# ------------------------------------------
-# B. 回归线终点
-# ------------------------------------------
-
+# 回归线终点
 middle_end = 2.718281828459045**detected_intercept
 
 
-# ------------------------------------------
-# C. 通道偏移系数
-# ------------------------------------------
-
+# 通道偏移系数
 channel_factor = 2.718281828459045 ** (dev_multiplier * detected_std_dev)
 
 
-# ------------------------------------------
-# D. 上下轨起点和终点
-# ------------------------------------------
-
+# 上下轨起点和终点
 upper_start = middle_start * channel_factor
 
 lower_start = middle_start / channel_factor
@@ -215,10 +171,7 @@ upper_end = middle_end * channel_factor
 lower_end = middle_end / channel_factor
 
 
-# ------------------------------------------
-# E. 无有效周期时不绘制
-# ------------------------------------------
-
+# 无有效周期时不绘制
 middle_start = iff(valid_period, middle_start, 0.0)
 
 middle_end = iff(valid_period, middle_end, 0.0)
@@ -233,28 +186,18 @@ lower_end = iff(valid_period, lower_end, 0.0)
 
 
 # ==========================================
-# 7. 趋势方向与 Pearson's R
+# 7. 趋势方向与 Signed Pearson R
 # ==========================================
 
 # 当前回归采用反向时间坐标：
 # 最新K线 x = 0
 # 历史K线 x = length - 1
 #
-# 因此：
 # detected_slope < 0：上涨趋势
 # detected_slope > 0：下跌趋势
 
-
-# ------------------------------------------
-# A. Signed Pearson R
-# ------------------------------------------
-
 signed_pearson_r = iff(detected_slope > 0, -highest_pearson_r, highest_pearson_r)
 
-
-# ------------------------------------------
-# B. 趋势方向
-# ------------------------------------------
 
 # 1  = 上涨
 # -1 = 下跌
@@ -267,8 +210,6 @@ trend_direction = iff(valid_period, iff(detected_slope < 0, 1, -1), 0)
 # 8. 趋势强度分级
 # ==========================================
 
-# 对应原版 confidence() 的13个等级：
-#
 # 1  = Extremely Weak
 # 2  = Very Weak
 # 3  = Weak
@@ -283,7 +224,6 @@ trend_direction = iff(valid_period, iff(detected_slope < 0, 1, -1), 0)
 # 12 = Exceptionally Strong
 # 13 = Ultra Strong
 # 0  = 无有效数据
-
 
 trend_strength_level = iff(
     highest_pearson_r < 0.2,
@@ -331,9 +271,7 @@ trend_strength_level = iff(
     ),
 )
 
-
 # 无有效周期时强度为0
-
 trend_strength_level = iff(valid_period, trend_strength_level, 0)
 
 
@@ -341,7 +279,7 @@ trend_strength_level = iff(valid_period, trend_strength_level, 0)
 # 9. 计算 CAGR
 # ==========================================
 
-# 年化周期数大于0时才计算 CAGR
+# 保留原有 CAGR 计算，虽然不在统计面板显示
 
 if annual_multiplier > 0:
 
@@ -359,24 +297,23 @@ else:
 
     cagr = src * 0
 
+
 # ==========================================
 # 9.5 计算价格与 ATF Middle 的偏离程度
 # ==========================================
 
-# 使用回归标准差进行标准化
 safe_std_dev = iff(detected_std_dev > 0, detected_std_dev, 1.0)
 
-# 偏离程度 Z-Score
+# Z-Score
 middle_deviation_z = (log_src - detected_intercept) / safe_std_dev
 
-# 数据有效性
 valid_deviation = valid_period & (detected_std_dev > 0)
 
-# 无效数据设为0
 middle_deviation_z = iff(valid_deviation, middle_deviation_z, 0.0)
 
+
 # ==========================================
-# 10. V1.5 固定回归通道绘制
+# 10. 固定回归通道绘制
 # 使用最新K线的参数重建历史通道
 # ==========================================
 
@@ -395,27 +332,15 @@ latest_intercept = 0.0
 
 latest_std_dev = 0.0
 
-
-# 统计面板数据
-
 latest_price = 0.0
-
-latest_period_display = 0
 
 latest_trend_direction = 0
 
 latest_trend_strength = 0
 
-latest_pearson = 0.0
-
-latest_signed_pearson = 0.0
-
-latest_cagr = 0.0
-
 latest_deviation_z = 0.0
 
 # 最新K线文字显示条件
-
 text_cond = src > src
 
 
@@ -426,7 +351,6 @@ text_cond = src > src
 for i in range(n):
 
     # 回归通道参数
-
     latest_period = int(detected_period[i])
 
     latest_slope = float(detected_slope[i])
@@ -436,33 +360,17 @@ for i in range(n):
     latest_std_dev = float(detected_std_dev[i])
 
     # 最新价格
-
     latest_price = float(src[i])
 
-    # 趋势信息
-
-    latest_period_display = int(detected_period[i])
-
+    # 统计面板数据
     latest_trend_direction = int(trend_direction[i])
 
     latest_trend_strength = int(trend_strength_level[i])
 
-    # Pearson R
-
-    latest_pearson = float(highest_pearson_r[i])
-
-    latest_signed_pearson = float(signed_pearson_r[i])
-
-    # CAGR
-
-    latest_cagr = float(cagr[i])
-
     latest_deviation_z = float(middle_deviation_z[i])
 
     # 仅在最新K线显示统计面板
-
     if i == n - 1:
-
         text_cond[i] = True
 
 
@@ -497,7 +405,6 @@ if latest_period > 0:
 
             # 最新K线 x=0
             # 历史K线 x=length-1
-
             x = bar_index - i
 
             middle_value = 2.718281828459045 ** (latest_intercept + latest_slope * x)
@@ -526,6 +433,7 @@ plot("ATF Lower", lower_line, color=Color.blue, style=Line.line, linewidth=2)
 
 # ==========================================
 # 11. 输出统计参数
+# 保留原有输出，兼容后续分析
 # ==========================================
 
 output_parameter(
@@ -557,7 +465,8 @@ output_parameter(
 
 
 # ==========================================
-# 12. V1.5 完整动态统计面板
+# 12. 精简动态统计面板
+# 仅显示四项核心指标
 # ==========================================
 
 
@@ -640,36 +549,56 @@ else:
 
 
 # ------------------------------------------
-# C. 拼接统计文字
+# C. 拼接四项核心统计文字
 # ------------------------------------------
 
-period_text = "Detected Period: " + str(latest_period_display)
+period_text = "Period: " + str(latest_period)
 
-direction_display = "Trend Direction: " + direction_text
+direction_display = "Trend: " + direction_text
 
-strength_display = "Trend Strength: " + strength_text
+strength_display = strength_text
 
-pearson_text = "Pearson R: " + str(round(latest_pearson, 4))
+deviation_text = "Z: " + str(round(latest_deviation_z, 4))
 
-signed_pearson_text = "Signed Pearson R: " + str(round(latest_signed_pearson, 4))
-
-cagr_text = "CAGR: " + str(round(latest_cagr, 2)) + "%"
-
-deviation_text = "Middle Deviation Z: " + str(round(latest_deviation_z, 4))
 
 # ------------------------------------------
-# D. 绘制完整统计面板
+# D. 根据趋势方向动态调整统计面板位置
+# ------------------------------------------
+
+offset_d = 100
+
+# UP：右下角
+if latest_trend_direction == 1:
+
+    panel_offset_1 = -10 - offset_d
+    panel_offset_2 = -30 - offset_d
+    panel_offset_3 = -50 - offset_d
+    panel_offset_4 = -70 - offset_d
+    panel_offset_5 = -90 - offset_d
+
+# DOWN / NONE：右上角
+else:
+
+    panel_offset_1 = 100 + offset_d
+    panel_offset_2 = 80 + offset_d
+    panel_offset_3 = 60 + offset_d
+    panel_offset_4 = 40 + offset_d
+    panel_offset_5 = 20 + offset_d
+
+
+# ------------------------------------------
+# E. 绘制精简统计面板
 # ------------------------------------------
 
 plot_text(
     "ATF PANEL 1",
     text_cond,
     latest_price,
-    "ATF STATISTICS",
+    "ATF OUTPUT",
     color=Color.blue,
     size=2,
-    offseth=100,
-    offsetv=90,
+    offseth=50,
+    offsetv=panel_offset_1,
     ref=0,
 )
 
@@ -680,8 +609,8 @@ plot_text(
     period_text,
     color=Color.blue,
     size=2,
-    offseth=100,
-    offsetv=75,
+    offseth=50,
+    offsetv=panel_offset_2,
     ref=0,
 )
 
@@ -692,8 +621,8 @@ plot_text(
     direction_display,
     color=Color.blue,
     size=2,
-    offseth=100,
-    offsetv=60,
+    offseth=50,
+    offsetv=panel_offset_3,
     ref=0,
 )
 
@@ -704,8 +633,8 @@ plot_text(
     strength_display,
     color=Color.blue,
     size=2,
-    offseth=100,
-    offsetv=45,
+    offseth=50,
+    offsetv=panel_offset_4,
     ref=0,
 )
 
@@ -713,46 +642,10 @@ plot_text(
     "ATF PANEL 5",
     text_cond,
     latest_price,
-    pearson_text,
-    color=Color.blue,
-    size=2,
-    offseth=100,
-    offsetv=30,
-    ref=0,
-)
-
-plot_text(
-    "ATF PANEL 6",
-    text_cond,
-    latest_price,
-    signed_pearson_text,
-    color=Color.blue,
-    size=2,
-    offseth=100,
-    offsetv=15,
-    ref=0,
-)
-
-plot_text(
-    "ATF PANEL 7",
-    text_cond,
-    latest_price,
-    cagr_text,
-    color=Color.blue,
-    size=2,
-    offseth=100,
-    offsetv=0,
-    ref=0,
-)
-
-plot_text(
-    "ATF PANEL 8",
-    text_cond,
-    latest_price,
     deviation_text,
     color=Color.blue,
     size=2,
-    offseth=100,
-    offsetv=-15,
+    offseth=50,
+    offsetv=panel_offset_5,
     ref=0,
 )
